@@ -219,6 +219,9 @@ img.av{object-fit:cover;background:#e9eee8;padding:0}
 .photoPick .ph{width:76px;height:76px;border-radius:22px;flex:none;display:grid;place-items:center;background:#e4ebe5;color:var(--mut);font-size:28px;overflow:hidden}
 .photoPick .ph img{width:100%;height:100%;object-fit:cover}
 .photoPick input[type=file]{display:none}
+.qcard{display:flex;gap:12px;align-items:center;background:linear-gradient(135deg,#fff3d6,#fffaf0);border:1px solid #efd9a6;border-radius:18px;padding:13px 14px;margin-bottom:14px;box-shadow:var(--sh)}
+.qcard .qic{width:44px;height:44px;border-radius:13px;background:linear-gradient(145deg,#e8c172,#b8862f);display:grid;place-items:center;font-size:22px;flex:none}
+.msgprev{white-space:pre-wrap;overflow-wrap:anywhere;word-break:break-word;background:#e6f6ea;border-radius:16px 16px 16px 4px;padding:12px 14px;font-size:14px;line-height:1.5;margin-top:12px;max-height:230px;overflow:auto;color:#14301f}
 /* login */
 .login{position:fixed;inset:0;z-index:60;background:radial-gradient(120% 90% at 100% 0%,#1f8a62,#0a3a2a 60%,#061f16);display:grid;place-items:center;padding:20px}
 .login .box{background:#fff;border-radius:24px;padding:26px 22px;width:100%;max-width:380px;box-shadow:0 30px 60px rgba(0,0,0,.3)}
@@ -496,6 +499,40 @@ function installBanner(){
 }
 const SHARE_SVG='<svg viewBox="0 0 24 24" style="width:20px;height:20px;fill:none;stroke:#2160ad;stroke-width:2;vertical-align:-4px"><path d="M12 3v12M8 7l4-4 4 4"/><path d="M5 12v7a2 2 0 0 0 2 2h10a2 2 0 0 0 2-2v-7"/></svg>';
 
+/* ============ reminder queue (one tap each) + daily alert ============ */
+const QORD={overdue:0,due:1,soon:2,pending:3};
+function reminderQueue(){return active().map(s=>({s,f:feeInfo(s)})).filter(x=>needsAttention(x.f)&&x.s.lastReminded!==today()&&normPhone(x.s.phone)).sort((a,b)=>QORD[a.f.status]-QORD[b.f.status]||(a.f.due||'').localeCompare(b.f.due||''))}
+function queueCard(){
+  if(!S.loaded&&MODE.kind!=='local')return '';const q=reminderQueue();if(!q.length)return '';
+  const over=q.filter(x=>x.f.status==='overdue').length;
+  return `<div class="qcard"><div class="qic">🔔</div><div class="grow"><b>${q.length} fee reminder${q.length>1?'s':''} to send today</b><div class="meta">${over?over+' overdue · ':''}${q.length-over} due soon — one tap each</div></div><button class="btn gold" data-act="startQueue">Start</button></div>`;
+}
+function showQueue(){
+  while(UI.rqi<UI.rq.length){const s=stu(UI.rq[UI.rqi]);if(s&&s.lastReminded!==today()&&needsAttention(feeInfo(s)))break;UI.rqi++}
+  if(UI.rqi>=UI.rq.length){openModal(`<div class="mh"><h2>Reminders</h2>${xbtn}</div><div style="text-align:center;padding:10px 0 6px"><div style="width:72px;height:72px;border-radius:50%;background:var(--eml);color:var(--em3);display:grid;place-items:center;margin:0 auto 12px;font-size:34px">✓</div><h2>All done!</h2><p class="meta" style="font-size:14px">${UI.rqSent} reminder${UI.rqSent===1?'':'s'} sent today.</p></div><div class="actions" style="justify-content:center"><button class="btn" data-act="close">Close</button></div>`);render();return}
+  const s=stu(UI.rq[UI.rqi]),f=feeInfo(s),msg=reminderMsg(s,f),link=waLink(s.phone,msg),pct=Math.round(UI.rqi/UI.rq.length*100);
+  openModal(`<div class="mh"><div><h2>Fee reminders</h2><div class="meta">${UI.rqi+1} of ${UI.rq.length}</div></div>${xbtn}</div>
+   <div class="bar" style="margin:-4px 0 14px"><i style="width:${pct}%"></i></div>
+   <div class="item" style="box-shadow:none;border:1px solid var(--line)">${avS(s)}<div class="grow"><div class="nm">${esc(s.name)}</div><div class="meta">${esc(s.parent||'Parent')} · ${esc(s.phone)}</div><div style="margin-top:5px">${feeBadge(f)}</div></div><div class="amt">${money(f.amount)}</div></div>
+   <div class="msgprev">${esc(msg)}</div>
+   <a class="btn wa" style="width:100%;margin-top:14px;min-height:54px;font-size:16.5px" href="${esc(link)}" target="_blank" rel="noopener" data-act="qSend" data-id="${s.id}">${ic('wa')} Send on WhatsApp</a>
+   <div class="row" style="margin-top:8px;flex-wrap:nowrap"><button class="btn ghost" style="flex:1" data-act="qSkip">Skip</button><button class="btn ghost" style="flex:1" data-act="close">Stop</button></div>
+   <p class="hint" style="text-align:center;margin-bottom:0">After sending, come back to this app — the next parent opens automatically.</p>`);
+}
+async function writeDueSchedule(){
+  try{
+    if(!('caches' in window)||MODE.kind==='claude'||!S.loaded&&MODE.kind!=='local')return;
+    const rd=num(S.settings.remindDays),t=today(),days={};
+    const list=active().filter(s=>normPhone(s.phone)&&plan(s.planId)).map(s=>addDays(s.nextDue||s.joinDate||t,-rd));
+    for(let i=1;i<45;i++){const d=addDays(t,i),n=list.filter(r=>r<=d).length;if(n)days[d]=n}
+    days[t]=reminderQueue().length;
+    const key=JSON.stringify([S.settings.name,days]);if(key===writeDueSchedule._k)return;writeDueSchedule._k=key;
+    const c=await caches.open('academy-data');let last='';const old=await c.match('./__due.json');if(old){try{last=(await old.json()).last||''}catch(e){}}
+    await c.put('./__due.json',new Response(JSON.stringify({title:S.settings.name||'Academy',days,last}),{headers:{'content-type':'application/json'}}));
+  }catch(e){}
+}
+const alertsSupported=()=>'Notification' in window&&'serviceWorker' in navigator&&MODE.kind!=='claude';
+
 /* ============ views ============ */
 const V={};
 const medal=r=>r===1?'<span class="medal">🥇</span>':r===2?'<span class="medal">🥈</span>':r===3?'<span class="medal">🥉</span>':'#'+r;
@@ -519,7 +556,7 @@ V.home=()=>{
   const top=rankings('cricket','','90').slice(0,5);
   const attn=[...over,...soon].slice(0,6);
   const mon=new Date().toLocaleDateString('en-IN',{month:'long'});
-  return `${installBanner()}${modeNotice()}
+  return `${installBanner()}${modeNotice()}${queueCard()}
   <div class="hero"><div class="l">Collected in ${mon}</div><div class="v">${money(coll)}</div>
    <div class="mini"><div data-act="feeJump" data-v="overdue"><b>${money(over.reduce((a,x)=>a+x.f.amount,0))}</b><span>Overdue · ${over.length}</span></div>
    <div data-act="feeJump" data-v="attention"><b>${money(soon.reduce((a,x)=>a+x.f.amount,0))}</b><span>Due soon · ${soon.length}</span></div>
@@ -557,7 +594,7 @@ V.students=()=>{
 
 V.fees=()=>{
   const seg=`<div class="seg" style="margin-bottom:14px">${[['due','Fee status'],['payments','Payments received']].map(([k,l])=>`<button class="${UI.feeView===k?'on':''}" data-act="setUI" data-k="feeView" data-v="${k}">${l}</button>`).join('')}</div>`;
-  const head=`${modeNotice()}<div class="ph"><div><h1>Fees</h1><div class="meta">Reminders, payments & receipts</div></div><button class="btn" data-act="pay">${ic('plus','sm')} Record payment</button></div>${seg}`;
+  const head=`${modeNotice()}<div class="ph"><div><h1>Fees</h1><div class="meta">Reminders, payments & receipts</div></div><button class="btn" data-act="pay">${ic('plus','sm')} Record payment</button></div>${queueCard()}${seg}`;
   if(UI.feeView==='payments'){
     const pm=S.payments.filter(p=>!UI.payMonth||(p.date||'').startsWith(UI.payMonth)).sort((a,b)=>(b.date||'').localeCompare(a.date||'')||(b.createdAt||'').localeCompare(a.createdAt||''));
     const byK={};pm.forEach(p=>byK[p.kind]=(byK[p.kind]||0)+num(p.amount));
@@ -650,6 +687,7 @@ V.settings=()=>{
   <div class="card"><h3>Sports</h3><div>${st.sports.map(x=>`<span class="pill">${esc(x.name)} <span class="meta">(${esc(x.skills.join(', '))})</span>${x.id!=='cricket'?`<button data-act="delSport" data-id="${esc(x.id)}" title="Remove">✕</button>`:''}</span>`).join('')}</div>
    <form data-form="sport" class="grid2" style="margin-top:10px">${inp('sname','New sport name','','text','placeholder="Football"')}${inp('skills','Coach rating skills (comma separated)','','text','placeholder="Passing, Shooting, Fitness, Discipline"')}<div class="full actions"><button class="btn ghost sm">${ic('plus','sm')} Add sport</button></div></form>
    <p class="hint">Cricket has full batting/bowling stats. Other sports use a score per session plus coach ratings and attendance.</p></div>
+  ${alertsSupported()?`<div class="card"><h3>🔔 Daily reminder alert</h3>${lsGet('alerts-on')==='1'&&Notification.permission==='granted'?(lsGet('alerts-bg')==='1'?`<p style="margin:0 0 6px;font-weight:600;color:var(--em3)">On ✅</p><p class="hint" style="margin:0">Your phone will show an alert on days when fee reminders are due (${num(st.remindDays)} days before the due date, and for overdue fees). Tap the alert, then send each reminder with one tap.</p>`:`<p style="margin:0 0 6px;font-weight:600;color:var(--amb)">On — in-app only</p><p class="hint" style="margin:0">This phone does not allow background alerts (iPhone, or the app is not installed yet). Open the app each morning — Home shows today's reminders. On Android, install the app and tap below again.</p><button class="btn ghost sm" data-act="enableAlerts" style="margin-top:10px">Try again</button>`):`<p class="hint" style="margin:0 0 10px">Get a phone alert each day there are fee reminders to send (${num(st.remindDays)} days before the due date). Works best on Android with the app installed.</p><button class="btn sm" data-act="enableAlerts">Turn on daily alert</button>`}</div>`:''}
   <div class="card"><h3>Data & backup</h3><p style="margin:0 0 12px;font-weight:600">${modeTxt}</p>
    <div class="row"><button class="btn ghost sm" data-act="backup">📋 Copy backup</button><button class="btn ghost sm" data-act="importOpen">📥 Import backup</button></div>
    <p class="hint">Copy backup puts all data on your clipboard — paste it in a note or WhatsApp to yourself. Import moves data from another device or version.</p></div>`;
@@ -789,6 +827,7 @@ function render(){
   renderTabs();$('#view').innerHTML=(V[UI.tab]||V.home)();
   if(aid){const n=document.getElementById(aid);if(n){n.focus();try{if(pos!=null)n.setSelectionRange(pos,pos)}catch(e){}}}
   if(UI.modal&&UI.modal.type==='profile'){const sh=$('#sheet'),t=sh.scrollTop;sh.innerHTML=profileHtml(UI.modal.id);sh.scrollTop=t}
+  clearTimeout(render._t);render._t=setTimeout(()=>{writeDueSchedule();if(location.hash==='#reminders'&&(S.loaded||MODE.kind==='local')&&db){history.replaceState(null,'',location.pathname+location.search);if(reminderQueue().length)A.startQueue()}},1200);
 }
 
 /* ============ actions ============ */
@@ -994,6 +1033,21 @@ document.addEventListener('change',async e=>{
   t.value='';
 });
 A.rmPhoto=(d,el)=>{const f=el.closest('form');f.photo.value='';f.querySelector('#phPrev').textContent='📷';el.style.display='none'};
+A.startQueue=()=>{UI.rq=reminderQueue().map(x=>x.s.id);UI.rqi=0;UI.rqSent=0;showQueue()};
+A.qSend=d=>{A.reminded(d);UI.rqSent=(UI.rqSent||0)+1;setTimeout(()=>{UI.rqi++;showQueue()},800)};
+A.qSkip=()=>{UI.rqi++;showQueue()};
+A.enableAlerts=async()=>{
+  if(!alertsSupported())return toast('Alerts are not supported on this browser','err');
+  let perm='denied';try{perm=await Notification.requestPermission()}catch(e){}
+  if(perm!=='granted')return toast('Please allow notifications for this app','err');
+  lsSet('alerts-on','1');let bg=false,reg=null;
+  try{reg=await Promise.race([navigator.serviceWorker.ready,new Promise(r=>setTimeout(()=>r(null),4000))]);
+    if(reg&&'periodicSync' in reg){await reg.periodicSync.register('fee-reminders',{minInterval:12*60*60*1000});bg=true}}catch(e){bg=false}
+  lsSet('alerts-bg',bg?'1':'0');writeDueSchedule._k='';await writeDueSchedule();render();
+  const n=reminderQueue().length;
+  try{const opts={body:n?`${n} fee reminder${n>1?'s':''} to send today. Tap to start.`:'Daily alerts are on. You will be alerted when reminders are due.',icon:'icons/icon-192.png',badge:'icons/icon-192.png',tag:'fee-reminders',data:{url:'./#reminders'}};if(reg)await reg.showNotification(S.settings.name||'Academy',opts);else new Notification(S.settings.name||'Academy',opts)}catch(e){}
+  toast(bg?'Daily alerts are on ✅':'Alerts on — open the app daily to see reminders');
+};
 A.retry=()=>location.reload();
 A.installHide=()=>{lsSet('install-hide',today());render()};
 A.install=async()=>{
